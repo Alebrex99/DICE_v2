@@ -1,0 +1,51 @@
+<div class="insta-comment-wrap">
+    <div class="insta-comment d-flex align-items-start mb-2 {{ if c.member }}insta-comment-member{{ endif }}">
+        <!-- Avatar (photo or fallback icon) -->
+        {{ if c.image_available }}
+        <img src="{{ c.image }}" class="rounded-circle insta-comment-avatar me-2" style="width:32px;height:32px;object-fit:cover;" alt="Profile picture of {{ c.user }}.">
+        {{ else }}
+        <i class="bi bi-person-circle text-secondary insta-comment-avatar-icon me-2"></i>
+        {{ endif }}
+
+        <div class="flex-grow-1" style="font-size: 13px; line-height: 1.3;">
+            <!-- Pinned / Member top line (above username) -->
+            {{ if c.pinned }}
+            <div class="insta-comment-pinned text-muted">
+                <i class="bi bi-pin-angle-fill"></i> Pinned by Author{{ if c.member }} <span class="insta-comment-member-label">· Comment by Member</span>{{ endif }}
+            </div>
+            {{ elif c.member }}
+            <div class="insta-comment-member-label">Comment by Member</div>
+            {{ endif }}
+
+            <!-- Username + inline meta (collapses left; each shows only if set) -->
+            <div class="d-flex align-items-center flex-wrap gap-1">
+                <span class="fw-semibold">{{ c.user }}</span>
+                {{ if c.verified }}<i class="bi bi-patch-check-fill insta-comment-verified"></i>{{ endif }}
+                {{ if c.time }}<span class="text-muted" style="font-size: 11px;">{{ c.time }}</span>{{ endif }}
+                {{ if c.liked_by_author }}<span class="text-muted" style="font-size: 11px;">· Liked by Author <i class="bi bi-heart-fill insta-liked-author-heart"></i></span>{{ endif }}                {{ if c.is_author }}<span class="text-muted" style="font-size: 11px;">· Author</span>{{ endif }}
+            </div>
+
+            <!-- Comment text -->
+            <span>{{ c.text }}</span>
+        </div>
+
+        <!-- Like button: always white by default; turns red only when the participant clicks it (JS) -->
+        <div class="comment-like-button ms-2 text-center" data-liked="false">
+            <span class="bi bi-heart comment-like-icon d-block"></span>
+            <span class="comment-like-count" style="font-size: 11px;">{{ c.like_count }}</span>
+        </div>
+    </div>
+
+    <!-- Threaded replies (1 level). build_comments guarantees a reply's list is empty, so this
+         block never renders for a reply and the recursion stops by itself. -->
+    {{ if c.subcomments }}
+    <button type="button" class="view-replies-btn" data-target="subreplies_{{ i.doc_id }}_{{ c.idx }}" data-count="{{ c.sub_count }}">
+        <span class="view-replies-label">View replies ({{ c.sub_count }})</span>
+    </button>
+    <div class="insta-subcomments" id="subreplies_{{ i.doc_id }}_{{ c.idx }}" style="display: none;">
+        {{ for sc in c.subcomments }}
+        {{ include "DICE/T_Insta_Comment.html" with c=sc }}
+        {{ endfor }}
+    </div>
+    {{ endif }}
+</div>

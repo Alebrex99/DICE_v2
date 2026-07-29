@@ -512,6 +512,7 @@ class C_Feed(Page):
         return dict(
             dwell_threshold=player.session.config['dwell_threshold'],
             story_duration=player.session.config['story_duration'],
+            view_duration=player.session.config['view_duration'], # <- add
         )
 
 

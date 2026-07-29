@@ -9,6 +9,54 @@ the **complete pre-deployment + deployment procedure** for the full DICE app (In
 
 ---
 
+## 0. DICE_v2 — "Simple Viewer" variant (READ FIRST)
+
+`DICE_v2` is a stripped-down build used as a **pure viewer**: the participant opens one link, watches the
+Instagram feed for a fixed time, then a "time's up" overlay appears — **no survey, no Next button, no
+behavioural data collected.** Sections §1–§9 still describe full DICE; this section is the only
+DICE_v2-specific part, and you **only ever use session / room links — no files to maintain or download.**
+
+### What was changed vs full DICE
+- **The "Proceed to survey" submit button was removed** from `T_Feed_Insta.html` (both the visible bottom
+  button and the hidden top one). With no submit button the page cannot advance → it becomes a viewer.
+- **A timer was added** — `static/js/insta_timer.js` (registered in `C_Feed.html`): after `view_duration`
+  seconds it drops a full-screen "Grazie / il tempo è scaduto" overlay over the feed and freezes scrolling.
+  It also blocks any stray form submit (`preventDefault`). `window.close()` is intentionally **disabled** —
+  browsers ignore it for tabs the participant opened, so the overlay is the real ending.
+
+### The timer — how to set `view_duration` before a study
+`view_duration` is a **session-config value in seconds** (not a CSV column). Its default lives in
+[settings.py](DICE/settings.py) → `SESSION_CONFIG_DEFAULTS` (`view_duration = 180`) and is passed to the page
+through `C_Feed.js_vars`. Two ways to set it:
+- **Bake the default** — edit `view_duration` in `settings.py`, re-zip, redeploy (applies to every session).
+- **Per session, no redeploy (recommended)** — Admin → **Sessions / Rooms** → *Create session* → in the config
+  form override **`view_duration`** (it's a plain number → editable live) **before** you open the room's
+  session. That run then shows the feed for exactly that many seconds.
+
+### What data is actually recorded (dev SQLite / dev mode)
+Because nothing is ever submitted, `C_Feed` never POSTs, so the 9 behavioural fields (`scroll_sequence`,
+`viewport_data`/dwell, `rowheight_data`, `likes_data`, `replies_data`, `promoted_post_clicks`,
+`touch_capability`, `device_type`, `screen_resolution`) and `finished` are **never written**. The only
+per-participant rows are what `creating_session` sets up: `feed_condition`, `sequence`, `participant.tweets`
+(the feed copy), plus the standard participant row (code, label, timestamps). In local dev this sits in
+`db.sqlite3`; you never export or need it.
+
+### Land straight on the feed (skip oTree's "Welcome / Start" page)
+An oTree **room** link normally shows a built-in "Welcome → Start" page first (`RoomWelcomePage.html`). To skip
+it and open the feed directly, append **`?welcome_page_ok=1`** to the room URL:
+```
+https://<app>.herokuapp.com/room/dice?welcome_page_ok=1
+```
+(with Prolific: `…/room/dice?participant_label=${e://Field/PROLIFIC_PID}&welcome_page_ok=1`). A **session-wide
+link** (`/join/<code>`) has no welcome page at all — see §6.
+
+### Deployment reality for DICE_v2 (oTree 6.0.15) — full steps corrected in §6
+- **Do NOT add the Key-Value Store / Redis add-on** — oTree 6 doesn't use Redis (evidence in §6).
+- Run **one dyno**: `web = 1`, `worker = 0` (the worker is a no-op in oTree 6).
+- **Postgres** is optional-but-recommended; without it the app falls back to ephemeral SQLite (see §6).
+
+---
+
 ## 1. Feed data (CSV) — the single source of truth
 
 The whole feed (posts, media, comments) comes from one CSV, set in
@@ -273,11 +321,38 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    🚩 A **Public** project **must NOT** use `OTREE_AUTH_LEVEL=STUDY` (oTree Hub requires it playable in demo).
    → use `OTREE_AUTH_LEVEL=DEMO` in step 4.
 
-3. **Heroku → Resources → Add-ons.** Add both (they set `DATABASE_URL` / `REDIS_URL` automatically):
-   - **Heroku Postgres — Essential-0** (~$5/mo) → persistent data storage (without it you lose all data).
-   - **Heroku Key-Value Store — Mini** (~$3/mo) → the `prodserver`'s internal messaging (without it it won't run).
-   *Why:* `otree devserver` uses SQLite + in-memory; the Procfile `prodserver1of2`/`2of2` **requires** real
-   Postgres + Redis.
+3. **Heroku → Resources → Add-ons.**
+
+   **Heroku Postgres — Essential-0** (~$5/mo) → **recommended.** Sets `DATABASE_URL` automatically.
+
+   *What if you skip it (add no DB add-on)?* The app still boots — oTree falls back to a local **SQLite** file.
+   But a Heroku dyno's filesystem is **ephemeral**: *"Any files written get discarded the moment the dyno stops
+   or restarts, including automatic restarts"* ([Heroku — Ephemeral filesystem](https://devcenter.heroku.com/articles/dynos#ephemeral-filesystem)),
+   and Heroku **cycles dynos automatically** — at least once a day, plus on every deploy, config change or crash
+   ([Heroku — Dyno restarts](https://devcenter.heroku.com/articles/dyno-restarts)). So the SQLite DB (holding
+   your sessions and participants) is periodically **wiped**.
+
+   *What does that do to the single link you're using?* Your **room link `…/room/dice` does NOT break or
+   disappear** — the room is defined in `settings.py`, so the URL stays valid forever. But the **open session
+   inside the room is a database row**, so after a wipe it's gone: a visitor clicking the link then lands on
+   oTree's **"Please wait — waiting for your session to begin"** page instead of the feed, until you go to
+   `/admin` and **create a new session for the room**. And any participant who was **mid-view** at the restart
+   moment loses their participant row → their run is interrupted. So the link becomes **temporarily ineffective
+   (a waiting page), not permanently broken.** *(A **session-wide** `/join/<code>` link would be worse — it
+   hard-breaks with "This participant does not exist", because the code itself is a wiped row.)*
+
+   With Postgres the DB is external and **persists across restarts**, so the session + seats survive and the
+   link keeps serving the feed continuously through the whole study. Storage is never the issue (a viewer saves
+   ~nothing), so the $5 simply buys that reliability.
+
+   **Heroku Key-Value Store (Redis) — DO NOT add it.** The Heroku Key-Value Store is *"an in-memory key-value
+   data store … provisioned and managed as an add-on"* that sets a `REDIS_URL`
+   ([Heroku — Key-Value Store docs](https://devcenter.heroku.com/articles/heroku-redis);
+   [add-on page](https://elements.heroku.com/addons/heroku-redis)) — but **oTree 6 never reads `REDIS_URL` and
+   doesn't use Redis at all.** Reproducible evidence in the oTree 6.0.15 you deploy: no `redis` / `aioredis` /
+   `channels_redis` package is even installed (no client to connect with); zero `REDIS_URL` / `redis://` /
+   `import redis` in the source; the channel layer (`otree/channels/utils.py`) is a plain in-process Python
+   object; and the `worker` process (`prodserver2of2`) is a documented no-op. Adding it just wastes ~$3/mo.
 
 4. **Heroku → Settings → Config Vars:**
    - `OTREE_PRODUCTION=1`
@@ -292,10 +367,14 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    *Why:* the build reads the **Procfile**, which is what makes Heroku create the `web` and `worker` processes
    — they only appear **after** this first deploy.
 
-6. **Heroku → Resources → Dyno formation.** Now `web` and `worker` exist. Set **both to Basic** and switch
-   **both ON** (web = 1, worker = 1). ⚠️ It's **2 dynos**. (Basic ≈ $0.01/h each.)
+6. **Heroku → Resources → Dyno formation.** Run **only the `web` dyno**: **web = 1 (Basic, ON)**,
+   **worker = 0 (OFF)**. In oTree 6 the `worker` (`prodserver2of2`) is a legacy no-op — `web`
+   (`prodserver1of2`) runs the server *and* the timeout subprocess in the same dyno. One Basic dyno
+   (~$7/mo, ≈ $0.01/h) is enough. ⚠️ Keep **web = 1** (don't scale to 2+): oTree 6's channel layer is
+   in-memory, so multiple web dynos wouldn't share websocket state.
 
-7. **oTree Hub → Configure.** Verify DB + Redis are OK, then **Reset DB** (Postgres must already exist).
+7. **oTree Hub → Configure.** Verify the DB is OK (there is no Redis to check), then **Reset DB** to create
+   the tables (with Postgres it must already be provisioned; with SQLite the file is created automatically).
 
 8. **Open the app** (`https://dice-custom-app-<hash>.herokuapp.com/`) and verify: create an **Instagram**
    session from **Sessions**, confirm the feed, videos, and comments render (videos load from the GitHub URLs).

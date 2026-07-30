@@ -51,7 +51,7 @@ https://<app>.herokuapp.com/room/dice?welcome_page_ok=1
 link** (`/join/<code>`) has no welcome page at all — see §6.
 
 ### Deployment reality for DICE_v2 (oTree 6.0.15) — full steps corrected in §6
-- **Do NOT add the Key-Value Store / Redis add-on** — oTree 6 doesn't use Redis (evidence in §6).
+- **Do NOT add the Key-Value Store / Redis add-on** — oTree 6 doesn't use Redis (see §6 → *Dynos & the Procfile*).
 - Run **one dyno**: `web = 1`, `worker = 0` (the worker is a no-op in oTree 6).
 - **Postgres** is optional-but-recommended; without it the app falls back to ephemeral SQLite (see §6).
 
@@ -67,22 +67,34 @@ The whole feed (posts, media, comments) comes from one CSV, set in
 | Format | Example | When to use | Caveat |
 |---|---|---|---|
 | **Local path** (relative to `DICE/DICE/`) | `DICE/static/data/sample_feed_comments.csv` | Feed is final and shipped inside the app | The file **must be bundled in the `.otreezip`**. If it isn't, `read_feed()` raises `FileNotFoundError` and the session **crashes**. |
-| **GitHub raw URL** | `https://raw.githubusercontent.com/<USER>/<REPO>/<BRANCH>/<PATH>/file.csv` | You want to change the feed **without redeploying** | Repo must be **public and pushed**; a network problem at session creation fails the session. |
+| **GitHub raw URL** | `https://raw.githubusercontent.com/<USER>/<REPO>/refs/heads/<BRANCH>/<PATH>/file.csv` | You want to change the feed **without redeploying** | Repo must be **public and pushed**; a network problem *or a 404 (wrong/renamed path, unpushed file)* at session creation **fails the session** — see the callout below. |
 | **Google Sheets export URL** | `https://docs.google.com/spreadsheets/d/<id>/export?format=csv` | Non-developers edit the feed in Sheets | Sheet must be shared/public. |
 
-> **Current state & the exact URL to use:** `settings.py` line 73 currently uses the **local** comments CSV;
-> the commented raw URL on line 72 still points to the *old* `sample_feed.csv` (no comments). If you deploy
-> with a raw URL, use the **comments** CSV (already pushed to GitHub) — copy-paste into `data_path`:
+> **Current state:** `settings.py` line 75 uses a **GitHub raw URL** pointing at the experiment repo:
+> ```
+> https://raw.githubusercontent.com/analyticspeg/DICE_EXP_SEPT2026/refs/heads/main/DICE/DICE/static/data/sample_feed.csv
+> ```
+> ⚠️ Note it currently points at **`sample_feed.csv`** (no comment slots) — if this study needs the comments
+> feature, this repo also needs a `sample_feed_comments.csv` at the same path and `data_path` must point at it.
 >
+> **Convert any GitHub file page into a raw URL** — open the file on GitHub, click **Raw**, and copy the URL
+> it gives you (GitHub now generates the `refs/heads/` form):
 > ```
-> https://raw.githubusercontent.com/Alebrex99/DICE/main/DICE/DICE/static/data/sample_feed_comments.csv
+> https://github.com/<USER>/<REPO>/blob/<BRANCH>/<PATH>/file.csv                     ← GitHub file page
+> https://raw.githubusercontent.com/<USER>/<REPO>/refs/heads/<BRANCH>/<PATH>/file.csv ← raw (use in data_path) — current GitHub format
+> https://raw.githubusercontent.com/<USER>/<REPO>/<BRANCH>/<PATH>/file.csv            ← older short form — still resolves, but not what GitHub's Raw button gives you today
 > ```
+> Manual shortcut: on the file page, remove `blob/` and add `refs/heads/` right before the branch name.
 >
-> **Convert any GitHub file page into a raw URL** — remove `blob/`:
-> ```
-> https://github.com/<USER>/<REPO>/blob/<BRANCH>/<PATH>/file.csv          ← GitHub page
-> https://raw.githubusercontent.com/<USER>/<REPO>/<BRANCH>/<PATH>/file.csv  ← raw (use in data_path)
-> ```
+> ⚠️ **A 404 at this URL crashes session creation** (the exact traceback:
+> `pandas...urlopen...HTTPError: HTTP Error 404: Not Found`, raised from `read_feed()` in
+> [__init__.py](DICE/DICE/__init__.py) around the `pd.read_csv(path, ...)` call). This happens if: the file
+> was never pushed, the path/branch in `data_path` doesn't match the repo, or the `.otreezip` you deployed
+> was built from a **different `settings.py`** than the one you're looking at (e.g. an old example URL was
+> still active when it was zipped). **Fix without a redeploy:** in Admin → *Create session*, override
+> `data_path` with a URL you've verified returns `200` (e.g. via `curl -I <url>`); fix definitively by
+> correcting `settings.py` and re-zipping from the right project folder, or by switching to a **local**
+> `data_path` (bundled in the zip, no network fetch, no 404 possible).
 
 ### Automatic text highlighting (applied to post text **and** comment text)
 
@@ -158,7 +170,7 @@ Put **one URL** in `media`. The backend auto-classifies it (do **not** add these
 
 | Source | Example | Notes |
 |---|---|---|
-| **GitHub raw** (recommended) | `https://raw.githubusercontent.com/<USER>/<REPO>/<BRANCH>/<PATH>/clip.mp4` | Repo public & pushed; ≤ ~100 MB/file. Autoplay works (videos are muted). |
+| **GitHub raw** | `https://raw.githubusercontent.com/<USER>/<REPO>/refs/heads/<BRANCH>/<PATH>/clip.mp4` | Repo public & pushed; ≤ ~100 MB/file. Autoplay works (videos are muted). Fine for small pilots; for a large study (hundreds+ participants) prefer a CDN — GitHub raw has no SLA and can throttle/hotlink-block at scale. |
 | GitHub Releases | `https://github.com/<USER>/<REPO>/releases/download/<TAG>/clip.mp4` | For files > 100 MB (see FUTURE_UPDATES D). |
 | CDN / object storage | `https://<bucket>/…/clip.mp4` | Best for a real study. |
 
@@ -266,13 +278,14 @@ A real run **requires** creating a session under **Sessions** (or a Room) to gen
 
 Everything below happens **before** `otree zip`. Each step says **why** it matters at that point.
 
-1. **Decide `data_path`** ([settings.py:73](DICE/DICE/settings.py#L73)).
+1. **Decide `data_path`** ([settings.py](DICE/settings.py)).
    *Why here:* it's baked into the zip. **Local path** → the CSV must be inside the zip (do **not** delete it,
    step 4). **Raw URL** → the CSV must be pushed to GitHub and the URL must point to `sample_feed_comments.csv`
    (not the old `sample_feed.csv`).
 
-2. **Check `survey_link`** ([settings.py:63](DICE/DICE/settings.py#L63)) — currently your Polimi Qualtrics
-   `SV_eeS0tFcikR5hSrs`. *Why:* it's the baked default; `''` would show the built-in debrief instead.
+2. **`survey_link`** ([settings.py](DICE/settings.py)) — in DICE_v2 it's **`''`**, and it **doesn't matter**:
+   the viewer never submits `C_Feed`, so neither the survey redirect (`D_Redirect`) nor the debrief
+   (`D_Debrief`) is ever reached. Leave it empty.
 
 3. **Comments — update the `replies` count manually** for each post.
    *Why:* the number shown on the post's 💬 counter comes from the `replies` column, **not** auto-computed from
@@ -321,9 +334,11 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    🚩 A **Public** project **must NOT** use `OTREE_AUTH_LEVEL=STUDY` (oTree Hub requires it playable in demo).
    → use `OTREE_AUTH_LEVEL=DEMO` in step 4.
 
-3. **Heroku → Resources → Add-ons.**
+3. **Add-ons — you *add* these from the Heroku `Resources` tab.** Open the app's **Resources** page, type a
+   name into the **"Add-ons"** search box, select it, choose the plan and **Submit** to provision it. For
+   DICE_v2 you add **one** and deliberately skip the other:
 
-   **Heroku Postgres — Essential-0** (~$5/mo) → **recommended.** Sets `DATABASE_URL` automatically.
+   **➕ Add — Heroku Postgres — Essential-0** (~$5/mo) → **recommended.** Sets `DATABASE_URL` automatically.
 
    *What if you skip it (add no DB add-on)?* The app still boots — oTree falls back to a local **SQLite** file.
    But a Heroku dyno's filesystem is **ephemeral**: *"Any files written get discarded the moment the dyno stops
@@ -345,14 +360,13 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    link keeps serving the feed continuously through the whole study. Storage is never the issue (a viewer saves
    ~nothing), so the $5 simply buys that reliability.
 
-   **Heroku Key-Value Store (Redis) — DO NOT add it.** The Heroku Key-Value Store is *"an in-memory key-value
+   **⛔ Do NOT add — Heroku Key-Value Store (Redis).** The Heroku Key-Value Store is *"an in-memory key-value
    data store … provisioned and managed as an add-on"* that sets a `REDIS_URL`
    ([Heroku — Key-Value Store docs](https://devcenter.heroku.com/articles/heroku-redis);
-   [add-on page](https://elements.heroku.com/addons/heroku-redis)) — but **oTree 6 never reads `REDIS_URL` and
-   doesn't use Redis at all.** Reproducible evidence in the oTree 6.0.15 you deploy: no `redis` / `aioredis` /
-   `channels_redis` package is even installed (no client to connect with); zero `REDIS_URL` / `redis://` /
-   `import redis` in the source; the channel layer (`otree/channels/utils.py`) is a plain in-process Python
-   object; and the `worker` process (`prodserver2of2`) is a documented no-op. Adding it just wastes ~$3/mo.
+   [add-on page](https://elements.heroku.com/addons/heroku-redis)). It's the classic cache / **message broker**
+   many web apps — and **oTree 5** — used to connect a web process with a separate worker process. **oTree 6
+   does not use Redis at all**, so provisioning it only wastes ~$3/mo. (The full why — the worker dyno & the
+   Procfile, oTree 5 vs 6 — is in *"Dynos & the Procfile"* right after these steps.)
 
 4. **Heroku → Settings → Config Vars:**
    - `OTREE_PRODUCTION=1`
@@ -367,17 +381,53 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    *Why:* the build reads the **Procfile**, which is what makes Heroku create the `web` and `worker` processes
    — they only appear **after** this first deploy.
 
-6. **Heroku → Resources → Dyno formation.** Run **only the `web` dyno**: **web = 1 (Basic, ON)**,
-   **worker = 0 (OFF)**. In oTree 6 the `worker` (`prodserver2of2`) is a legacy no-op — `web`
-   (`prodserver1of2`) runs the server *and* the timeout subprocess in the same dyno. One Basic dyno
-   (~$7/mo, ≈ $0.01/h) is enough. ⚠️ Keep **web = 1** (don't scale to 2+): oTree 6's channel layer is
-   in-memory, so multiple web dynos wouldn't share websocket state.
+6. **Heroku → `Resources` → Dyno formation.** Set **web = 1 (Basic, ON)** and **worker = 0 (OFF)** — on
+   oTree 6 you run a **single** dyno. The full reasoning, and the oTree 5-vs-6 difference, is in
+   *"Dynos & the Procfile"* right below the steps.
 
 7. **oTree Hub → Configure.** Verify the DB is OK (there is no Redis to check), then **Reset DB** to create
    the tables (with Postgres it must already be provisioned; with SQLite the file is created automatically).
 
-8. **Open the app** (`https://dice-custom-app-<hash>.herokuapp.com/`) and verify: create an **Instagram**
-   session from **Sessions**, confirm the feed, videos, and comments render (videos load from the GitHub URLs).
+8. **Open the app** (`https://dice-custom-app-<hash>.herokuapp.com/`) and verify: open your room link (or create
+   a session from **Sessions**) and confirm the feed, videos and comments render (videos load from GitHub URLs).
+
+### Dynos & the Procfile — oTree 6 (current) vs oTree 5 (previous)
+
+A **dyno** is one running container (one process) that Heroku bills while it is switched on. *Which* processes
+can exist is declared in the **`Procfile`** ([DICE/Procfile](DICE/Procfile)):
+
+```
+web:    otree prodserver1of2
+worker: otree prodserver2of2
+```
+
+Each line is one dyno **type** that you turn on/off in **Resources → Dyno formation**.
+
+**`web` dyno (`prodserver1of2`) — always required:**
+- serves every HTTP page and the websockets — i.e. the actual experiment the participant sees;
+- binds Heroku's `$PORT`;
+- in **oTree 6** it *also* spawns the timeout sub-process (`otree timeoutsubprocess`) **inside itself**.
+
+**`worker` dyno (`prodserver2of2`):**
+- **oTree 5 (previous):** a **required** 2nd process. It ran the *timeout worker* (page timeouts, bot workers)
+  and communicated with `web` **through Redis** as the message broker. Turning it off — or skipping Redis —
+  broke timed pages.
+- **oTree 6 (current):** a **no-op**. Its own source says *"doesn't do anything since we moved timeoutworker
+  into main dyno"* — the body is literally `while True: sleep(10)`. The timeout work moved into the `web` dyno
+  and Redis was removed, so this dyno does nothing.
+
+**What each version actually needs:**
+
+| | oTree 5 (previous) | oTree 6.0.15 (what you deploy) |
+|---|---|---|
+| `web` dyno | ✅ needed | ✅ needed |
+| `worker` dyno | ✅ needed (timeout worker) | ❌ no-op → **switch OFF (0)** |
+| Redis / Key-Value Store | ✅ needed (broker between web ↔ worker) | ❌ not used at all |
+| Cross-process channel layer | Redis | in-process (single dyno, in-memory) |
+
+**Bottom line for DICE_v2 (oTree 6):** run **web = 1, worker = 0, no Redis**. Leaving the `worker` line in the
+Procfile is harmless — you just never scale it above 0. ⚠️ Keep **web = 1** (don't scale to 2+): the in-memory
+channel layer isn't shared across dynos.
 
 ### Public vs Private — the choice you make when registering
 
@@ -542,7 +592,7 @@ cold-start in a few seconds on the next visit — still no PC required.
 - **Teardown (stop all costs), in order:**
   1. **Export data FIRST** — Admin → **Data → Plain** → save the CSV locally. *(Deleting Postgres deletes the DB.)*
   2. **Scale dynos to 0** — Heroku → Resources → Dyno formation → web = 0, worker = 0.
-  3. **Delete the add-ons** — Heroku → Resources → Postgres / Key-Value Store → *Delete Add-on* (confirm with the app name).
+  3. **Delete the add-on** — Heroku → **Resources** → **Heroku Postgres** → *Delete Add-on* (confirm with the app name). *(No Key-Value Store to delete — on oTree 6 you never added it.)*
   - A stopped app shows an error page — that's normal. **Don't delete the Heroku site** (oTree Hub registration
     keys aren't reusable) — keep it and redeploy for the next study.
 
@@ -550,18 +600,34 @@ cold-start in a few seconds on the next visit — still no PC required.
 
 ## 8. Billing (quick reference)
 
+Costs differ by oTree version, because **v6 drops the worker dyno and Redis** (see *Dynos & the Procfile*).
+
+**oTree 6.0.15 — what you deploy (minimum viable):**
+
 | Component | Plan | Cost |
 |---|---|---|
-| Dynos (web + worker) | **Basic** | ~$7/mo **each** → $14/mo for 2 |
-| Dynos (web + worker) | **Eco** | $5/mo **flat for the account** (shared 1000 h) — 2 eco dynos = $5 total |
+| `web` dyno (only) | **Basic** | ~$7/mo (≈ $0.01/h) |
+| `worker` dyno | — (OFF) | **$0** |
 | Database | Postgres Essential-0 | ~$5/mo (~$0.007/h) |
-| Redis | Key-Value Store Mini | ~$3/mo (~$0.004/h) |
-| **All on (Basic)** | | **≈ $22/mo** |
+| Key-Value Store / Redis | — (not used) | **$0** |
+| **Total — Basic web + Postgres** | | **≈ $12/mo** |
+| *cheaper:* `web` on **Eco** + Postgres | Eco ($5 flat) | **≈ $10/mo** |
+| *cheapest, fragile:* no Postgres (SQLite) | | **≈ $5–7/mo** (restart risk — §6.3) |
 
-- Dynos bill while **scaled ≥1** (stop by scaling to 0). Add-ons bill while they **exist** (stop by deleting).
-- Pro-rated: a study torn down the same day costs a fraction (e.g. ~$0.22 for ~7 h all-in on Basic).
-- **GitHub Student Pack** → Heroku **$13/mo credit for 24 months** (covers Eco dynos + both add-ons) —
-  redeem at education.github.com/pack. Effectively free for a small study.
+**oTree 5 — previous version, for reference (what the old guide assumed):**
+
+| Component | Plan | Cost |
+|---|---|---|
+| `web` + `worker` dynos | **Basic** | ~$7/mo **each** → $14/mo for 2 |
+| Database | Postgres Essential-0 | ~$5/mo |
+| Redis | Key-Value Store Mini | ~$3/mo |
+| **Total — all on (Basic)** | | **≈ $22/mo** |
+
+- Dynos bill while **scaled ≥ 1** (stop by scaling to 0). Add-ons bill while they **exist** (stop by deleting).
+- Pro-rated to the second: a study torn down the same day costs a fraction (e.g. ~$0.12 for ~7 h all-in on the
+  v6 Basic + Postgres setup).
+- **GitHub Student Pack** → Heroku **$13/mo credit for 24 months** — on **v6 that covers the whole ≈ $12/mo**
+  (Basic web + Postgres). Redeem at education.github.com/pack → effectively free for your study.
 
 ---
 
@@ -580,7 +646,7 @@ cold-start in a few seconds on the next visit — still no PC required.
 | Like/reply capture JS | `DICE/DICE/DICE/static/js/like_button.js` |
 | Comment / badge / reply CSS | `DICE/DICE/DICE/static/css/styles.css` |
 | Stories template / JS / CSS | `T_Item_Stories.html` · `static/js/stories.js` · `static/css/styles_stories.css` |
-| Deploy | `DICE/Procfile` (2 dynos) · `DICE/requirements.txt` |
+| Deploy | `DICE/Procfile` (declares web + worker; on oTree 6 run **web only**) · `DICE/requirements.txt` |
 
 ---
 
@@ -589,3 +655,6 @@ cold-start in a few seconds on the next visit — still no PC required.
 - oTree — Admin & `OTREE_AUTH_LEVEL` (DEMO/STUDY), admin password, Data export: <https://otree.readthedocs.io/en/latest/admin.html>
 - oTree — configurable session parameters, Demo not configurable: <https://otree.readthedocs.io/en/latest/treatments.html>
 - Heroku — dyno & add-on pricing, proration, scaling to 0: <https://devcenter.heroku.com/articles/usage-and-billing>
+- Heroku — ephemeral filesystem (SQLite is wiped on restart): <https://devcenter.heroku.com/articles/dynos#ephemeral-filesystem>
+- Heroku — automatic dyno restarts (≥ daily + on deploy/crash): <https://devcenter.heroku.com/articles/dyno-restarts>
+- Heroku — Key-Value Store (Redis) add-on, what it is: <https://devcenter.heroku.com/articles/heroku-redis>

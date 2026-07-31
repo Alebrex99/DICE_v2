@@ -1,11 +1,76 @@
-# DICE — Full Project Instructions
+# DICE_v2 — Project Instructions ("Simple Viewer" build)
 
 General guide that collects **everything implemented so far** (feed data, images, videos, comments) and
-the **complete pre-deployment + deployment procedure** for the full DICE app (Instagram focus).
+the **complete pre-deployment + deployment procedure**, for the **DICE_v2 Simple Viewer** (Instagram focus).
 
 - Comment authoring detail → `COMMENTS_INSTRUCTIONS.md`
 - Parked/optional improvements → `FUTURE_UPDATES.md`
-- oTree project root (where `settings.py` lives) = **`DICE/DICE/`** — run every `otree` command from there.
+- Instructions for the **full** (unmodified) DICE app → `INSTRUCTIONS_DICE.md`
+
+---
+
+## The project at a glance — stack, repositories, how to get the code
+
+### What this is
+DICE is a **social-media feed simulator for behavioural research**, built on:
+- **[oTree](https://www.otree.org/)** (v5/v6) — the Python experiment framework that renders the pages,
+  assigns participants and stores data. Docs: <https://otree.readthedocs.io/en/latest/>
+- **[Heroku](https://www.heroku.com/)** — the cloud host where the app is deployed and runs 24/7.
+- **[oTree Hub](https://www.otreehub.com/home/)** — the middle layer that packages/uploads your app to Heroku.
+- Project site & official docs: <https://www.dice-app.org/> ·
+  [stimuli/CSV](https://www.dice-app.org/docs/stimuli.html) ·
+  [deployment](https://www.dice-app.org/docs/deployment.html)
+
+**DICE_v2** is a stripped-down fork of that app, used as a **pure viewer** — see §0.
+
+### Which repository do I take?
+
+| Purpose | Repository | Notes |
+|---|---|---|
+| **Media content** (images/videos for the CSV) | <https://github.com/analyticspeg/202609_ITA_Exp_Content> | ⚠️ **All media raw links must come from here**, in every app/version |
+| **Instagram Simple Viewer — experiment org** *(this app)* | <https://github.com/analyticspeg/DICE_EXP_SEPT2026> | `data_path` → `https://raw.githubusercontent.com/analyticspeg/DICE_EXP_SEPT2026/refs/heads/main/DICE/DICE/static/data/sample_feed.csv` |
+| **Instagram Simple Viewer — developer** | <https://github.com/Alebrex99/DICE_v2> | the source the org repo is forked from |
+| **TikTok Simple Viewer** | <https://github.com/analyticspeg/DICE-tiktok_EXP_SEPT2026> · dev: <https://github.com/Alebrex99/DICE-tiktok-fork> | `data_path` → `…/DICE-tiktok_EXP_SEPT2026/refs/heads/main/DICE/static/data/sample_exp.csv` — **note: one folder level less** than DICE |
+| Full DICE (all features) | <https://github.com/analyticspeg/GENERAL_DICE> · dev: <https://github.com/Alebrex99/DICE> | `data_path` → `…/GENERAL_DICE/refs/heads/main/DICE/DICE/static/data/sample_feed_comments.csv` — see `INSTRUCTIONS_DICE.md` |
+| Full TikTok | <https://github.com/analyticspeg/DICE-tiktok> | fork of <https://github.com/Howquez/DICE-tiktok> |
+| Upstream / reference | <https://github.com/Howquez/DICE-lite> · <https://github.com/Alebrex99/DICE-lite> · [prebuilt upstream .otreezip](https://github.com/Howquez/DICE/blob/main/software/DICE/DICE.otreezip) | Twitter-only variant + ready-made zip |
+
+> The **`analyticspeg`** repos (<https://github.com/analyticspeg>) are **forks** of the developer repos, which is
+> why the names differ. Every correct CSV on `analyticspeg` also exists in the developer repos — you only need to
+> adjust the relative **path** in `settings.py`. **Media files, however, are always linked from
+> [202609_ITA_Exp_Content](https://github.com/analyticspeg/202609_ITA_Exp_Content).**
+
+### First time? Clone the repo
+Pick the repo above, then get it locally so you can edit it:
+```bash
+git clone https://github.com/Alebrex99/DICE_v2.git      # ← or the repo you need
+cd DICE_v2
+```
+You now have the full source and can change the CSV, templates, `settings.py`, etc. Installing oTree and
+packaging come later, in **§5 PRE-DEPLOYMENT**.
+
+### Folder structure (what matters)
+```
+<repo-root>/                    ← what `git clone` creates  (here: DICE_v2/)
+└── DICE/                       ← oTree PROJECT root — settings.py lives here
+    │                             ⚠️ run every `otree …` command FROM HERE
+    ├── settings.py             ← SESSION_CONFIGS, SESSION_CONFIG_DEFAULTS, ROOMS, data_path, view_duration
+    ├── requirements.txt        ← what Heroku installs (otree, pandas, numpy…)
+    ├── Procfile                ← declares the Heroku processes: web + worker
+    ├── _static/global/         ← project-level static files
+    ├── _templates/global/      ← base Page.html
+    └── DICE/                   ← the oTree APP
+        ├── __init__.py         ← ALL Python logic (models, creating_session, pages, export)
+        ├── A_Intro.html  B_Briefing.html  C_Feed.html  D_Redirect.html  D_Debrief.html
+        ├── T_Feed_*.html       ← one feed shell per channel (Insta, Twitter, Stories, …)
+        ├── T_Item_*.html       ← one post template per channel
+        ├── T_Insta_Comment.html← reusable comment card (comments + replies)
+        └── static/
+            ├── data/*.csv      ← feed CSVs
+            ├── js/             ← dwell.js, insta_video.js, insta_comments.js, insta_timer.js, …
+            ├── css/            ← styles.css, preloader_*.css
+            └── videos/         ← local .mp4 (served FROM GitHub, not from the zip — see §2)
+```
 
 ---
 
@@ -70,7 +135,8 @@ The whole feed (posts, media, comments) comes from one CSV, set in
 | **GitHub raw URL** | `https://raw.githubusercontent.com/<USER>/<REPO>/refs/heads/<BRANCH>/<PATH>/file.csv` | You want to change the feed **without redeploying** | Repo must be **public and pushed**; a network problem *or a 404 (wrong/renamed path, unpushed file)* at session creation **fails the session** — see the callout below. |
 | **Google Sheets export URL** | `https://docs.google.com/spreadsheets/d/<id>/export?format=csv` | Non-developers edit the feed in Sheets | Sheet must be shared/public. |
 
-> **Current state:** `settings.py` line 75 uses a **GitHub raw URL** pointing at the experiment repo:
+> **Current state:** `settings.py` (`data_path` in `SESSION_CONFIG_DEFAULTS`) uses a **GitHub raw URL**
+> pointing at the experiment repo:
 > ```
 > https://raw.githubusercontent.com/analyticspeg/DICE_EXP_SEPT2026/refs/heads/main/DICE/DICE/static/data/sample_feed.csv
 > ```
@@ -95,6 +161,9 @@ The whole feed (posts, media, comments) comes from one CSV, set in
 > `data_path` with a URL you've verified returns `200` (e.g. via `curl -I <url>`); fix definitively by
 > correcting `settings.py` and re-zipping from the right project folder, or by switching to a **local**
 > `data_path` (bundled in the zip, no network fetch, no 404 possible).
+
+> 🔗 **Authoring helpers:** official stimuli/CSV documentation <https://www.dice-app.org/docs/stimuli.html> ·
+> DICE preprocessing web tool <https://dice-app.shinyapps.io/DICE-Preprocessing/>
 
 ### Automatic text highlighting (applied to post text **and** comment text)
 
@@ -172,7 +241,12 @@ Put **one URL** in `media`. The backend auto-classifies it (do **not** add these
 |---|---|---|
 | **GitHub raw** | `https://raw.githubusercontent.com/<USER>/<REPO>/refs/heads/<BRANCH>/<PATH>/clip.mp4` | Repo public & pushed; ≤ ~100 MB/file. Autoplay works (videos are muted). Fine for small pilots; for a large study (hundreds+ participants) prefer a CDN — GitHub raw has no SLA and can throttle/hotlink-block at scale. |
 | GitHub Releases | `https://github.com/<USER>/<REPO>/releases/download/<TAG>/clip.mp4` | For files > 100 MB (see FUTURE_UPDATES D). |
-| CDN / object storage | `https://<bucket>/…/clip.mp4` | Best for a real study. |
+| **jsDelivr** (CDN in front of GitHub) | `https://cdn.jsdelivr.net/gh/<USER>/<REPO>@<BRANCH>/<PATH>/clip.mp4` | <https://www.jsdelivr.com/> — free CDN that serves public GitHub files; better caching than raw. |
+| CDN / object storage | `https://<bucket>/…/clip.mp4` | Best for a real study (Cloudflare R2, Bunny, S3…). |
+
+> 📦 **Where the media lives:** all images/videos for the experiments are in
+> <https://github.com/analyticspeg/202609_ITA_Exp_Content> — take the raw links from there and paste them into
+> the CSV `media` column, whichever app version you are running.
 
 **Behaviour** — Instagram feed ([insta_video.js](DICE/DICE/DICE/static/js/insta_video.js)): `IntersectionObserver`
 plays a video at ≥50% visibility, pauses otherwise; pauses on tab-hide (no auto-resume) and on CTA click.
@@ -247,7 +321,8 @@ drop a comment — see `COMMENTS_INSTRUCTIONS.md` §7.
 
 ## 4. Configuration: what is editable, and what happens without a session
 
-Three layers — know which is which before deploying:
+A setting can live in three different places, and *where* it lives decides whether you can still change it once
+the app is online. Knowing which is which saves you a lot of pointless redeploys:
 
 | Layer | Where it lives | Editable live after deploy? |
 |---|---|---|
@@ -258,19 +333,23 @@ Three layers — know which is which before deploying:
 **Editable per session (no redeploy):** `survey_link`, `data_path`, `story_duration`, `dwell_threshold`,
 `skip_intro`, … — any config whose value is a string/number/boolean. (List/dict configs need a redeploy.)
 
-**Be specific about the Demo vs Sessions distinction:**
-- Editing is available **only** under **Sessions / Rooms** — **not** the **Demo** section.
-- **Demo always uses the hard-coded `settings.py` defaults.** So for a **real study, launch from Sessions, not Demo.**
-- Overrides are **per-session and not persistent**: the next session starts again from the `settings.py`
-  default. To make a value the permanent default for every session, change `settings.py` and redeploy.
+**Demo vs Sessions — an important distinction.** The override form only exists under **Sessions / Rooms**; the
+**Demo** section has no such form and always runs with the hard-coded `settings.py` defaults. That is why a real
+study must always be launched from **Sessions** (or a Room), never from Demo. Also keep in mind that an override
+applies to **that session only** and is not remembered: the next session you create starts again from the
+`settings.py` value. If you want a new value to become the permanent default, you have to edit `settings.py`,
+re-zip and redeploy.
 
 **What happens if you don't create a session:** nothing runs for participants. The Sessions list is empty,
 no participant **start links** exist, and no data is collected — the deployed URL only shows the landing/demo.
 A real run **requires** creating a session under **Sessions** (or a Room) to generate the participant links.
 
-> Practical consequence: you don't strictly need the final `survey_link`/`data_path` baked in before
-> deploying — you can set them at session-creation time. (You already baked your Polimi Qualtrics link on
-> line 63, which is convenient: it pre-fills, and you can still override per session.)
+> Practical consequence: you don't strictly need the final `data_path` (or `view_duration`) baked in before
+> deploying — you can set them at session-creation time; the baked value just pre-fills the form.
+
+> 🔗 oTree docs — session configs & treatments: <https://otree.readthedocs.io/en/latest/treatments.html> ·
+> passing values from Python to JavaScript (`js_vars`, how `view_duration` reaches the timer):
+> <https://otree.readthedocs.io/en/latest/templates.html#passing-data-from-python-to-javascript-js-vars>
 
 ---
 
@@ -278,10 +357,11 @@ A real run **requires** creating a session under **Sessions** (or a Room) to gen
 
 Everything below happens **before** `otree zip`. Each step says **why** it matters at that point.
 
-1. **Decide `data_path`** ([settings.py](DICE/settings.py)).
-   *Why here:* it's baked into the zip. **Local path** → the CSV must be inside the zip (do **not** delete it,
-   step 4). **Raw URL** → the CSV must be pushed to GitHub and the URL must point to `sample_feed_comments.csv`
-   (not the old `sample_feed.csv`).
+1. **Decide `data_path`** ([settings.py](DICE/settings.py)) — the feed the app will read.
+   *Why now:* this value is baked into the zip, so getting it wrong means a failed session later. If you use a
+   **local path**, the CSV has to travel inside the zip (so don't delete it — step 5). If you use a **raw URL**,
+   the file must already be **pushed** to GitHub and the URL must be the one you actually want: check it returns
+   `200` before zipping, because a 404 here crashes session creation (see §1).
 
 2. **`survey_link`** ([settings.py](DICE/settings.py)) — in DICE_v2 it's **`''`**, and it **doesn't matter**:
    the viewer never submits `C_Feed`, so neither the survey redirect (`D_Redirect`) nor the debrief
@@ -311,20 +391,57 @@ Everything below happens **before** `otree zip`. Each step says **why** it matte
 8. **Static cache sanity** — not a zip step, but after any CSS/JS change test with `Ctrl+Shift+R`.
    *Why:* stale cached `styles.css` once made the comment avatar render full-screen.
 
-9. **ZIP** — from the middle folder that contains `settings.py`:
+9. **Get the code + an environment that has `otree`** (do this once per machine).
+
+   **a) Clone the repo you need** (see the repository table at the top):
+   ```bash
+   git clone https://github.com/Alebrex99/DICE_v2.git
+   cd DICE_v2
    ```
-   cd DICE/DICE
-   otree zip          # → produces DICE.otreezip
+
+   **b) Install oTree** — two options, either is fine:
+   ```bash
+   # OPTION 1 — virtual environment (recommended: isolated, no clashes with other projects)
+   python -m venv .venv
+   .venv\Scripts\activate           # Windows      (macOS/Linux: source .venv/bin/activate)
+   pip install otree
+
+   # OPTION 2 — global install (only if `pip` is on your PATH / system env variables)
+   pip install otree
    ```
-   *Why here:* `otree zip` must run from the oTree project root; it packages the current source, so any edit
-   made **after** zipping is invisible until you re-zip.
+   *Why:* `otree zip` only needs the **`otree` package** itself — it does **not** import your app, pandas or
+   numpy (those are installed on Heroku from `requirements.txt`). If `pip` isn't recognised in the terminal,
+   either add Python/pip to the PATH environment variables or just use the `.venv` route.
+   💡 Install a **6.x** oTree (matching `requirements.txt`, currently `otree>=5.11.0,<=6.0.15`).
+
+10. **ZIP** — from the folder that contains `settings.py`:
+    ```bash
+    cd <repo-root>/DICE      # the oTree project root
+    otree zip                # → produces DICE.otreezip
+    ```
+    *Why here:* `otree zip` must run from the oTree project root; it packages the current source, so any edit
+    made **after** zipping is invisible until you re-zip. *(A `.venv` folder in the project is automatically
+    excluded from the archive, so it never bloats the zip.)*
 
 ---
 
 ## 6. DEPLOYMENT — oTree Hub + Heroku (step by step)
 
-Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Heroku Dashboard**
-(`dashboard.heroku.com/apps`). The app is `dice-custom-app`.
+Reference pages: **oTree Hub** <https://www.otreehub.com/my_projects/> · **Heroku Dashboard**
+<https://dashboard.heroku.com/apps> · official DICE deployment guide
+<https://www.dice-app.org/docs/deployment.html> · oTree server docs
+<https://otree.readthedocs.io/en/latest/server/intro.html>
+
+**0. Create the two accounts** (once, before anything else):
+   - **Heroku** — sign up / log in: <https://www.heroku.com/> · <https://www2.heroku.com/auth/login>.
+     💰 **If you have the GitHub Student Developer Pack, redeem the free credit first:**
+     <https://www.heroku.com/github-students/> (via <https://education.github.com/pack>) →
+     **$13/month for 24 months** (≈ $312), valid on Dynos, Postgres and Key-Value Store. A valid
+     credit/debit card and age 18+ are required; unused monthly credit does **not** roll over, and the offer
+     doesn't apply to Team accounts. This covers a whole single-app setup (see §8).
+   - **oTree Hub** — sign up / log in: <https://www.otreehub.com/home/> → your projects live at
+     <https://www.otreehub.com/my_projects/>. *(Examples of published Hub projects:
+     <https://www.otreehub.com/projects/ibt-hsg/> · <https://www.otreehub.com/otai/jr/>.)*
 
 1. **Create the Heroku app.** In oTree Hub → *Heroku server deployment*, follow the link to log into Heroku
    and create a **New app** (`dice-custom-app`). One Heroku "app" = the whole oTree project. Then return to
@@ -332,13 +449,16 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
 
 2. **oTree Hub → Register the project.** Choose **Public** (free; Private needs the paid Pro plan).
    🚩 A **Public** project **must NOT** use `OTREE_AUTH_LEVEL=STUDY` (oTree Hub requires it playable in demo).
-   → use `OTREE_AUTH_LEVEL=DEMO` in step 4.
+   → use `OTREE_AUTH_LEVEL=DEMO` in step 4. ⚠️ Registering **consumes a Hub key** — read
+   *"oTree Hub keys"* below **before** registering a second/third app.
 
-3. **Add-ons — you *add* these from the Heroku `Resources` tab.** Open the app's **Resources** page, type a
-   name into the **"Add-ons"** search box, select it, choose the plan and **Submit** to provision it. For
-   DICE_v2 you add **one** and deliberately skip the other:
+3. **Add-ons — you *add* these from the Heroku `Resources` tab.** Open the app's **Resources** page
+   (e.g. <https://dashboard.heroku.com/apps/dice-app/resources>), type a name into the **"Add-ons"** search
+   box, select it, choose the plan and **Submit** to provision it. For DICE_v2 you add **one** and deliberately
+   skip the other:
 
-   **➕ Add — Heroku Postgres — Essential-0** (~$5/mo) → **recommended.** Sets `DATABASE_URL` automatically.
+   **➕ Add — [Heroku Postgres](https://elements.heroku.com/addons/heroku-postgresql) — Essential-0** (~$5/mo)
+   → **recommended.** Sets `DATABASE_URL` automatically.
 
    *What if you skip it (add no DB add-on)?* The app still boots — oTree falls back to a local **SQLite** file.
    But a Heroku dyno's filesystem is **ephemeral**: *"Any files written get discarded the moment the dyno stops
@@ -363,7 +483,7 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
    **⛔ Do NOT add — Heroku Key-Value Store (Redis).** The Heroku Key-Value Store is *"an in-memory key-value
    data store … provisioned and managed as an add-on"* that sets a `REDIS_URL`
    ([Heroku — Key-Value Store docs](https://devcenter.heroku.com/articles/heroku-redis);
-   [add-on page](https://elements.heroku.com/addons/heroku-redis)). It's the classic cache / **message broker**
+   [add-on page](https://elements.heroku.com/addons/heroku-key-value-store)). It's the classic cache / **message broker**
    many web apps — and **oTree 5** — used to connect a web process with a separate worker process. **oTree 6
    does not use Redis at all**, so provisioning it only wastes ~$3/mo. (The full why — the worker dyno & the
    Procfile, oTree 5 vs 6 — is in *"Dynos & the Procfile"* right after these steps.)
@@ -383,7 +503,8 @@ Reference pages: **oTree Hub Dashboard** (`otreehub.com/my_projects`) and **Hero
 
 6. **Heroku → `Resources` → Dyno formation.** Set **web = 1 (Basic, ON)** and **worker = 0 (OFF)** — on
    oTree 6 you run a **single** dyno. The full reasoning, and the oTree 5-vs-6 difference, is in
-   *"Dynos & the Procfile"* right below the steps.
+   *"Dynos & the Procfile"* right below the steps. Scaling docs:
+   <https://devcenter.heroku.com/articles/scaling> · <https://devcenter.heroku.com/categories/dynos>
 
 7. **oTree Hub → Configure.** Verify the DB is OK (there is no Redis to check), then **Reset DB** to create
    the tables (with Postgres it must already be provisioned; with SQLite the file is created automatically).
@@ -428,6 +549,72 @@ Each line is one dyno **type** that you turn on/off in **Resources → Dyno form
 **Bottom line for DICE_v2 (oTree 6):** run **web = 1, worker = 0, no Redis**. Leaving the `worker` line in the
 Procfile is harmless — you just never scale it above 0. ⚠️ Keep **web = 1** (don't scale to 2+): the in-memory
 channel layer isn't shared across dynos.
+
+### oTree Hub keys & multiple accounts — how registration really works (tested)
+
+**On the free (Public) plan you get exactly 2 registration keys** → max **2 registered projects per oTree Hub
+account**. Keys are **consumed permanently**: they are never given back.
+
+**How `CONNECT` behaves**
+- Pressing **CONNECT** in oTree Hub links the Hub to your **Heroku** account: it authenticates and
+  **automatically detects the apps already present on Heroku**.
+- ⭐ **The SAME Heroku account can be connected to several different oTree Hub accounts** — this is exactly what
+  makes the multi-account strategy below possible, and it works.
+- The Heroku apps always follow the **currently connected** Hub account: log out, log into another Hub account,
+  press Connect → the same Heroku apps now appear *there*. The link is "current", not permanent per account.
+
+**Registration — the step that burns a key**
+- **Register** on a specific Heroku app **consumes one key** on the account you are logged into.
+- **An app can be registered on only ONE oTree Hub account at a time.**
+- After switching account and reconnecting, the apps show up **unregistered**. If you then register an app that
+  was **already registered on the other account**, the app moves to the current account — the other account
+  **loses the registration but its key stays consumed and unrecoverable**.
+- ✅ You may keep **many *unregistered* apps** connected at once — that costs nothing. **Only *Register* burns a key.**
+
+> ⚠️ **Worst case:** registering on a second account the same Heroku apps you had already registered on the
+> first leaves you with **an account with zero keys AND zero registered apps.**
+
+**Rules to follow**
+- 🚫 **Never register the same Heroku app on two different oTree Hub accounts** — the key is wasted for good.
+- 📋 **Plan the split up front.** For 4 apps (DICE full, DICE Simple Viewer, TikTok full, TikTok Simple Viewer):
+  **2 registered on account 1 + 2 registered on account 2** — each app registered once, on one account only.
+- 🔄 **To update an app, never delete/re-register it:** upload a new `NOME_APP.otreezip` to the **same** Hub
+  project → *Deploy*, then redo the deployment steps. Redeploys are unlimited and consume **no** key; you can
+  even change the URL name — there is no need to create a new site.
+- 💳 **Keep ONE Heroku account** (the GitHub Student credit is per-account and can't be re-applied after the
+  24 months) and connect it to as many Hub accounts as you need.
+
+> 💸 **Cost reality check:** each *live* app needs its own dyno + Postgres (≈ $12/mo). Three apps running at once
+> ≈ $36/mo, well above the $13/mo student credit — so keep only the app you're actually collecting on scaled up,
+> and scale the others to **0** (and delete their Postgres) — see §7 teardown and §8.
+
+### ⚠️ The `web` dyno can switch itself back ON after you set it to 0
+
+Setting `web = 0` is **not a permanent off switch**. The dyno can come back up by itself, and every second it
+runs is billed — so after a study you have to check that it really stayed off.
+
+**Why it happens.** Heroku never restarts a process that you scaled to 0 on its own
+([dyno restarts](https://devcenter.heroku.com/articles/dyno-restarts)). What brings it back is **oTree Hub**:
+when you press *Connect* you hand it your Heroku credentials, and from then on the Hub can turn your app back on
+whenever it talks to Heroku.
+
+**The situations that switch it back on:**
+- you open or reload your project on **oTree Hub** — above all if you press **Connect** again;
+- you run any Hub action on that app: **Deploy**, **Configure**, **Reset DB**;
+- anything that creates a new Heroku release: a **deploy**, a change in **Config Vars**, adding or removing an
+  **add-on**.
+
+**What NOT to do after the study — and why:**
+- ❌ **Don't go back to oTree Hub / press Connect "just to check"** on an app you shut down — that is the single
+  most common way to wake it up again.
+- ❌ **Don't leave Postgres attached** thinking `web = 0` is enough — an add-on bills just by **existing**, even
+  with every dyno off.
+- ❌ **Don't use `heroku maintenance:on` as an off switch** — it shows a maintenance page but keeps billing.
+- ❌ **Don't delete the Heroku app** to feel safe — that also **burns your oTree Hub key**, which you never get
+  back (see the section above).
+
+**What to do instead:** delete the Postgres add-on → set `web = 0` → stay out of the Hub for that app → **check
+Resources again a day later**.
 
 ### Public vs Private — the choice you make when registering
 
@@ -516,7 +703,8 @@ a link you embed **once** in Qualtrics.
 **Recommendation for you:** the **Room** — set the Qualtrics link **once** and never touch it again, even across
 reruns. The session-wide link is only simpler if you run a **single** one-off (una tantum) session.
 
-Add the Room in `settings.py` (code → you apply it), then redeploy:
+Add the Room in `settings.py` (official docs: <https://otree.readthedocs.io/en/latest/rooms.html#rooms>),
+then redeploy:
 ```python
 ROOMS = [dict(name='dice', display_name='DICE Instagram study')]   # link: https://dice-custom-app-<hash>.herokuapp.com/room/dice
 ```
@@ -591,16 +779,22 @@ cold-start in a few seconds on the next visit — still no PC required.
   Launch from **Sessions**, never Demo.
 - **Teardown (stop all costs), in order:**
   1. **Export data FIRST** — Admin → **Data → Plain** → save the CSV locally. *(Deleting Postgres deletes the DB.)*
-  2. **Scale dynos to 0** — Heroku → Resources → Dyno formation → web = 0, worker = 0.
-  3. **Delete the add-on** — Heroku → **Resources** → **Heroku Postgres** → *Delete Add-on* (confirm with the app name). *(No Key-Value Store to delete — on oTree 6 you never added it.)*
-  - A stopped app shows an error page — that's normal. **Don't delete the Heroku site** (oTree Hub registration
-    keys aren't reusable) — keep it and redeploy for the next study.
+  2. **Delete the add-on** — Heroku → **Resources** → **Heroku Postgres** → *Delete Add-on* (confirm with the
+     app name). *(No Key-Value Store to delete — on oTree 6 you never added it.)* Do this **before** scaling
+     down: add-ons bill while they merely **exist**.
+  3. **Scale dynos to 0** — Heroku → **Resources** → Dyno formation → web = 0 (worker is already 0).
+  4. **Then stay out of oTree Hub for that app** — and **re-check the dyno formation a day later**: opening the
+     Hub / pressing *Connect* can silently scale `web` back to 1 (see the ⚠️ subsection at the end of §6).
+  - A stopped app shows an error page — that's normal. **Don't delete the Heroku site, and don't delete the
+    oTree Hub project** — Hub registration keys are **not reusable and are never refunded** (see *"oTree Hub keys"*
+    in §6). Keep both and simply upload a new `.otreezip` for the next study.
 
 ---
 
 ## 8. Billing (quick reference)
 
 Costs differ by oTree version, because **v6 drops the worker dyno and Redis** (see *Dynos & the Procfile*).
+Pricing reference: <https://devcenter.heroku.com/articles/usage-and-billing#dyno-usage-and-costs>
 
 **oTree 6.0.15 — what you deploy (minimum viable):**
 
@@ -626,8 +820,10 @@ Costs differ by oTree version, because **v6 drops the worker dyno and Redis** (s
 - Dynos bill while **scaled ≥ 1** (stop by scaling to 0). Add-ons bill while they **exist** (stop by deleting).
 - Pro-rated to the second: a study torn down the same day costs a fraction (e.g. ~$0.12 for ~7 h all-in on the
   v6 Basic + Postgres setup).
-- **GitHub Student Pack** → Heroku **$13/mo credit for 24 months** — on **v6 that covers the whole ≈ $12/mo**
-  (Basic web + Postgres). Redeem at education.github.com/pack → effectively free for your study.
+- **GitHub Student Pack** → Heroku **$13/mo for 24 months** (≈ $312), valid on Dynos, Postgres and Key-Value
+  Store — redeem at <https://www.heroku.com/github-students/> (via <https://education.github.com/pack>).
+  On **v6 that covers a whole ≈ $12/mo single-app setup**. ⚠️ Credit is **per month, no roll-over**, needs a card
+  on file, and is **not** valid for Team accounts — so **N apps live at once ≈ N × $12** and will exceed it.
 
 ---
 
@@ -650,11 +846,56 @@ Costs differ by oTree version, because **v6 drops the worker dyno and Redis** (s
 
 ---
 
-## Sources (auth/billing facts verified against official docs)
+## Sources & reference links (all in one place)
 
-- oTree — Admin & `OTREE_AUTH_LEVEL` (DEMO/STUDY), admin password, Data export: <https://otree.readthedocs.io/en/latest/admin.html>
-- oTree — configurable session parameters, Demo not configurable: <https://otree.readthedocs.io/en/latest/treatments.html>
-- Heroku — dyno & add-on pricing, proration, scaling to 0: <https://devcenter.heroku.com/articles/usage-and-billing>
-- Heroku — ephemeral filesystem (SQLite is wiped on restart): <https://devcenter.heroku.com/articles/dynos#ephemeral-filesystem>
-- Heroku — automatic dyno restarts (≥ daily + on deploy/crash): <https://devcenter.heroku.com/articles/dyno-restarts>
-- Heroku — Key-Value Store (Redis) add-on, what it is: <https://devcenter.heroku.com/articles/heroku-redis>
+### Project — DICE
+- DICE project site: <https://www.dice-app.org/>
+- Stimuli / CSV documentation: <https://www.dice-app.org/docs/stimuli.html>
+- Deployment documentation: <https://www.dice-app.org/docs/deployment.html>
+- CSV preprocessing web tool: <https://dice-app.shinyapps.io/DICE-Preprocessing/>
+- Upstream prebuilt archive: <https://github.com/Howquez/DICE/blob/main/software/DICE/DICE.otreezip>
+
+### Repositories
+**Experiment org — [analyticspeg](https://github.com/analyticspeg)**
+- Media content (images/videos for every CSV): <https://github.com/analyticspeg/202609_ITA_Exp_Content>
+- Instagram Simple Viewer *(this app)*: <https://github.com/analyticspeg/DICE_EXP_SEPT2026>
+  → `data_path = "https://raw.githubusercontent.com/analyticspeg/DICE_EXP_SEPT2026/refs/heads/main/DICE/DICE/static/data/sample_feed.csv"`
+- TikTok Simple Viewer: <https://github.com/analyticspeg/DICE-tiktok_EXP_SEPT2026>
+  → `data_path = "https://raw.githubusercontent.com/analyticspeg/DICE-tiktok_EXP_SEPT2026/refs/heads/main/DICE/static/data/sample_exp.csv"`
+- Full DICE: <https://github.com/analyticspeg/GENERAL_DICE>
+  → `data_path = "https://raw.githubusercontent.com/analyticspeg/GENERAL_DICE/refs/heads/main/DICE/DICE/static/data/sample_feed_comments.csv"`
+- Full TikTok: <https://github.com/analyticspeg/DICE-tiktok>
+
+**Developer — Alebrex99**
+- Instagram Simple Viewer: <https://github.com/Alebrex99/DICE_v2>
+- TikTok Simple Viewer: <https://github.com/Alebrex99/DICE-tiktok-fork>
+- Full DICE: <https://github.com/Alebrex99/DICE> · DICE-lite: <https://github.com/Alebrex99/DICE-lite>
+
+**Upstream (Howquez)**
+- TikTok: <https://github.com/Howquez/DICE-tiktok> · DICE-lite: <https://github.com/Howquez/DICE-lite>
+
+### oTree
+- Home: <https://www.otree.org/> · Docs: <https://otree.readthedocs.io/en/latest/>
+- Server / deployment overview: <https://otree.readthedocs.io/en/latest/server/intro.html>
+- Admin & `OTREE_AUTH_LEVEL` (DEMO/STUDY), admin password, Data export: <https://otree.readthedocs.io/en/latest/admin.html>
+- Rooms (permanent participant links): <https://otree.readthedocs.io/en/latest/rooms.html#rooms>
+- Session configs / treatments: <https://otree.readthedocs.io/en/latest/treatments.html>
+- Python → JavaScript (`js_vars`, used by the `view_duration` timer): <https://otree.readthedocs.io/en/latest/templates.html#passing-data-from-python-to-javascript-js-vars>
+
+### oTree Hub
+- Home: <https://www.otreehub.com/home/> · My projects: <https://www.otreehub.com/my_projects/>
+- Example projects: <https://www.otreehub.com/projects/ibt-hsg/> · <https://www.otreehub.com/otai/jr/>
+
+### Heroku
+- Home / login: <https://www.heroku.com/> · <https://www2.heroku.com/auth/login>
+- Apps dashboard: <https://dashboard.heroku.com/apps> · app Resources tab example: <https://dashboard.heroku.com/apps/dice-app/resources>
+- **GitHub Students offer** ($13/mo × 24 months): <https://www.heroku.com/github-students/> · <https://education.github.com/pack>
+- Add-on — Postgres: <https://elements.heroku.com/addons/heroku-postgresql>
+- Add-on — Key-Value Store (Redis, **not needed on oTree 6**): <https://elements.heroku.com/addons/heroku-key-value-store> · <https://devcenter.heroku.com/articles/heroku-redis>
+- Dynos (concepts): <https://devcenter.heroku.com/categories/dynos> · Scaling: <https://devcenter.heroku.com/articles/scaling>
+- Billing & dyno costs: <https://devcenter.heroku.com/articles/usage-and-billing> · <https://devcenter.heroku.com/articles/usage-and-billing#dyno-usage-and-costs>
+- Ephemeral filesystem (SQLite gets wiped): <https://devcenter.heroku.com/articles/dynos#ephemeral-filesystem>
+- Automatic dyno restarts: <https://devcenter.heroku.com/articles/dyno-restarts>
+
+### Media hosting alternatives
+- jsDelivr (free CDN in front of GitHub): <https://www.jsdelivr.com/>
